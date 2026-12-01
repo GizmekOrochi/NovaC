@@ -5,9 +5,9 @@ Interpreted language engine in C++20. Custom syntax, bit-exact types, and memory
 ## Getting Started
 
 ```sh
-make -j4
+make
 ./bin/novac examples/legacy.nc
-make -j4 test
+make test
 ```
 
 The legacy example outputs `42` followed by `120`. The current CLI assembles Atomic and Essentials, validates the AST, and interprets it. It still uses `func`, `let`, and legacy dynamic values. It does not claim to implement the new typed syntax. The exit code indicates interpretation success or failure.
