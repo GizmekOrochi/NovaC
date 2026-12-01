@@ -1,4 +1,4 @@
-CXX ?= g++
+CXX := clang++
 AR ?= ar
 CPPFLAGS ?= -Isrc/include
 CXXFLAGS ?= -std=c++20 -Wall -Wextra

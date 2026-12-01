@@ -6,7 +6,7 @@ Interpreted language engine in C++20. Custom syntax, bit-exact types, and memory
 
 ```sh
 make
-./bin/novac examples/legacy.nc
+./bin/novac examples/exemple.nc
 make test
 ```
 
