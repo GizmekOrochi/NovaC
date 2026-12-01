@@ -30,8 +30,8 @@ void VariablesFeature::install(EssentialsController &controller) const {
     const bool enforce{controller.options().enforceChildTraits};
 
     controller.engine().keyword(options.letKeyword);
-    controller.engine().symbol(options.assignToken);
-    controller.engine().symbol(core.semicolonToken);
+    controller.engine().ensureSymbol(options.assignToken);
+    controller.engine().ensureSymbol(core.semicolonToken);
 
     controller.engine().node({
         options.declarationNodeKind,

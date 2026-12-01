@@ -11,7 +11,7 @@
 namespace novac::metadata {
 
 /**
- * @brief Generic named metadata attached to compiler objects.
+ * @brief Generic named metadata attached to language objects.
  *
  * MetadataStore deliberately carries no language semantics. Extensions can
  * attach arbitrary copyable C++ values under qualified string keys while core

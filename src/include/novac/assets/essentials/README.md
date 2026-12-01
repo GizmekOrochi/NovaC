@@ -521,7 +521,7 @@ NovaC is organized into layered language assets.
           Complete Language
 ```
 
-- **Engine** provides parsing, AST infrastructure, validation, lowering, and runtime.
+- **Engine** provides parsing, AST infrastructure, validation, and runtime.
 - **Atomic** provides expressions, literals, and operators.
 - **Essentials** provides statements, variables, functions, scopes, and control flow.
 

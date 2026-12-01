@@ -26,7 +26,7 @@ void ReturnStatementsFeature::install(EssentialsController &controller) const {
     const bool enforce{controller.options().enforceChildTraits};
 
     controller.engine().keyword(options.returnKeyword);
-    controller.engine().symbol(core.semicolonToken);
+    controller.engine().ensureSymbol(core.semicolonToken);
 
     controller.engine().node({
         options.returnNodeKind,
