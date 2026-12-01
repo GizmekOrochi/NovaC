@@ -1,4 +1,4 @@
-// NovaC API showcase -- C++20, no changes to engine or assets.
+// NovaC API showcase
 // This is a demonstration language, not the future NovaC Standard grammar.
 #include <NovaC.hpp>
 
