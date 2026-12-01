@@ -22,5 +22,3 @@ The legacy example outputs `42` followed by `120`. The current CLI assembles Ato
 - `app`: demo executable.
 
 The type model and memory are not yet integrated with the legacy language's variables. The next milestone is unifying typed values and storage locations.
-
-**[Detailed Design](docs/CONCEPTION.md)** — proposed contracts, target syntax, component analysis, and implementation plan.
