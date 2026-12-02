@@ -89,3 +89,5 @@
 #include "novac/assets/essentials/functions/Functions.hpp"
 #include "novac/assets/essentials/functions/FunctionMain.hpp"
 #include "novac/assets/essentials/functions/ReturnStatements.hpp"
+
+#include "novac/engine/syntax/Grammar.hpp"

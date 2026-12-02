@@ -1,4 +1,6 @@
 #pragma once
+#include <memory>
+#include <optional>
 
 #include "execution/Runtime.hpp"
 #include "foundation/Diagnostic.hpp"
@@ -7,6 +9,7 @@
 #include "syntax/Lexer.hpp"
 #include "syntax/Node.hpp"
 #include "syntax/Parser.hpp"
+#include "syntax/Grammar.hpp"
 #include "syntax/Token.hpp"
 #include "source/SourceController.hpp"
 #include "source/PreprocessorController.hpp"
@@ -33,7 +36,7 @@ class EngineController;
  * installed.
  */
 class EngineFeature final {
-public:
+  public:
     /**
      * @brief Function used to install a feature into an engine.
      */
@@ -50,6 +53,8 @@ public:
      * @throws std::runtime_error If name is empty.
      */
     explicit EngineFeature(std::string name);
+    EngineFeature(const EngineFeature &other);
+    EngineFeature &operator=(const EngineFeature &other);
 
     /**
      * @brief Sets the feature version.
@@ -177,16 +182,32 @@ public:
     const std::vector<std::string> &conflicts() const;
 
     /**
-     * @brief Runs this feature's installer callbacks on an engine.
+     * @brief Applies a feature to an engine.
      *
-     * Installers are invoked sequentially in the same order they were added
-     * with onInstall().
+     * For structured contributions or dependencies, delegates to the engine's
+     * transactional installFeatures operation. For legacy callback-only
+     * features, invokes a snapshot of the callbacks in registration order;
+     * use EngineController::install to register metadata and enforce rollback.
      *
      * @param engine Engine controller to mutate.
      */
     void install(EngineController &engine) const;
+    EngineFeature &include(const EngineFeature &dependency);
+    EngineFeature derived(std::string name) const;
+    lexer::LexerRegistry &lexicalContributions();
+    parser::Grammar &grammarContributions();
+    const std::vector<std::shared_ptr<const EngineFeature>> &dependencies() const {
+        return dependencies_;
+    }
+    /** Process-local revision handle. Copies share it until their definitions diverge. */
+    std::shared_ptr<const int> identity() const;
+    bool sameDefinition(const EngineFeature &other) const;
 
-private:
+  private:
+    friend class EngineController;
+    void touch() {
+        identity_ = std::make_shared<const int>(0);
+    }
     std::string name_;
     std::string version_;
     std::string description_;
@@ -194,6 +215,13 @@ private:
     std::vector<std::string> requiredCapabilities_;
     std::vector<std::string> conflicts_;
     std::vector<Installer> installers_;
+    std::vector<std::shared_ptr<const EngineFeature>> dependencies_;
+    mutable std::shared_ptr<const int> identity_{std::make_shared<const int>(0)};
+    std::optional<lexer::LexerRegistry> lexical_;
+    std::optional<parser::Grammar> grammar_;
+    // Raw grammar descriptors are editable; compare an owned snapshot on revision access.
+    mutable std::shared_ptr<const parser::Grammar> observedGrammar_;
+    mutable std::shared_ptr<const int> observedLexical_;
 };
 
 /**
@@ -202,12 +230,17 @@ private:
  * The duplicate policy is forwarded to the internal registries while
  * startDomain configures the default parser entry point.
  */
+enum class PreprocessMode { Disabled, LegacyDirectives };
+
 struct EngineControllerOptions final {
     /** Duplicate handling policy shared by engine registries. */
     registry::DuplicatePolicy duplicatePolicy{registry::DuplicatePolicy::Error};
 
     /** Default parser domain used by parse() and parseTokens(). */
     std::string startDomain{};
+    lexer::LexerDefaults lexerDefaults{lexer::LexerDefaults::Legacy};
+    lexer::SelectionPolicy selectionPolicy{lexer::SelectionPolicy::LegacyOrder};
+    PreprocessMode preprocessMode{PreprocessMode::LegacyDirectives};
 };
 
 /**
@@ -224,7 +257,7 @@ struct EngineControllerOptions final {
  * common interface.
  */
 class EngineController final {
-public:
+  public:
     /**
      * @brief Creates an engine controller.
      *
@@ -236,9 +269,13 @@ public:
     explicit EngineController(EngineControllerOptions options = {});
 
     EngineController(const EngineController &) = default;
-    EngineController &operator=(const EngineController &) = default;
-    EngineController(EngineController &&) = default;
-    EngineController &operator=(EngineController &&) = default;
+    EngineController &operator=(const EngineController &other);
+    EngineController(EngineController &&other)
+        : EngineController(static_cast<const EngineController &>(other)) {
+    }
+    EngineController &operator=(EngineController &&other) {
+        return operator=(static_cast<const EngineController &>(other));
+    }
 
     /**
      * @brief Registers a lexer keyword.
@@ -283,7 +320,9 @@ public:
      * @param mode Whether the callback also runs in inactive conditional branches.
      * @return Registration result.
      */
-    registry::RegisterStatus directive(std::string name, source::PreprocessorController::DirectiveHandler handler, source::DirectiveMode mode = source::DirectiveMode::ActiveOnly);
+    registry::RegisterStatus directive(std::string name,
+                                       source::PreprocessorController::DirectiveHandler handler,
+                                       source::DirectiveMode mode = source::DirectiveMode::ActiveOnly);
 
     /**
      * @brief Registers one named handler dispatched by #pragma.
@@ -404,7 +443,8 @@ public:
      * @param fn Prefix fallback parse function.
      * @return Registration result.
      */
-    registry::RegisterStatus prefixFallback(const ids::ParseDomain &domain, std::string key, parser::PrefixFn fn);
+    registry::RegisterStatus prefixFallback(const ids::ParseDomain &domain, std::string key,
+                                            parser::PrefixFn fn);
 
     /**
      * @brief Registers a left-associative Pratt infix rule.
@@ -433,7 +473,8 @@ public:
      *
      * @throws std::runtime_error If arguments are invalid or duplicate registration is rejected.
      */
-    registry::RegisterStatus infix(std::string domain, std::string op, int precedence, parser::Associativity associativity, parser::InfixFn fn);
+    registry::RegisterStatus infix(std::string domain, std::string op, int precedence,
+                                   parser::Associativity associativity, parser::InfixFn fn);
 
     /**
      * @brief Registers a left-associative Pratt infix rule using a typed domain.
@@ -446,7 +487,8 @@ public:
      *
      * @throws std::runtime_error If arguments are invalid or duplicate registration is rejected.
      */
-    registry::RegisterStatus infix(const ids::ParseDomain &domain, std::string op, int precedence, parser::InfixFn fn);
+    registry::RegisterStatus infix(const ids::ParseDomain &domain, std::string op, int precedence,
+                                   parser::InfixFn fn);
 
     /**
      * @brief Registers a Pratt infix rule using a typed domain.
@@ -460,7 +502,8 @@ public:
      *
      * @throws std::runtime_error If arguments are invalid or duplicate registration is rejected.
      */
-    registry::RegisterStatus infix(const ids::ParseDomain &domain, std::string op, int precedence, parser::Associativity associativity, parser::InfixFn fn);
+    registry::RegisterStatus infix(const ids::ParseDomain &domain, std::string op, int precedence,
+                                   parser::Associativity associativity, parser::InfixFn fn);
 
     /**
      * @brief Registers a Pratt postfix rule.
@@ -473,7 +516,8 @@ public:
      *
      * @throws std::runtime_error If arguments are invalid or duplicate registration is rejected.
      */
-    registry::RegisterStatus postfix(std::string domain, std::string op, int precedence, parser::PostfixFn fn);
+    registry::RegisterStatus postfix(std::string domain, std::string op, int precedence,
+                                     parser::PostfixFn fn);
 
     /**
      * @brief Registers a Pratt postfix rule using a typed domain identifier.
@@ -486,7 +530,8 @@ public:
      *
      * @throws std::runtime_error If arguments are invalid or duplicate registration is rejected.
      */
-    registry::RegisterStatus postfix(const ids::ParseDomain &domain, std::string op, int precedence, parser::PostfixFn fn);
+    registry::RegisterStatus postfix(const ids::ParseDomain &domain, std::string op, int precedence,
+                                     parser::PostfixFn fn);
 
     /**
      * @brief Registers a runtime expression handler.
@@ -629,7 +674,8 @@ public:
      * @param options Per-run preprocessing options.
      * @return Ordered source-origin fragments plus the root end location.
      */
-    source::PreprocessedSource preprocess(const source::Source &sourceValue, source::PreprocessOptions options = {}) const;
+    source::PreprocessedSource preprocess(const source::Source &sourceValue,
+                                          source::PreprocessOptions options = {}) const;
 
     /**
      * @brief Preprocesses and tokenizes one logical source.
@@ -641,7 +687,8 @@ public:
      * @param options Per-run preprocessing options.
      * @return Combined token stream terminated by one End token.
      */
-    std::vector<token::Token> tokenizeSource(const source::Source &sourceValue, source::PreprocessOptions options = {}) const;
+    std::vector<token::Token> tokenizeSource(const source::Source &sourceValue,
+                                             source::PreprocessOptions options = {}) const;
 
     /**
      * @brief Preprocesses and parses one logical source using the configured start domain.
@@ -761,9 +808,32 @@ public:
      *
      * @param feature Feature to install.
      *
-     * @throws std::runtime_error If the feature is duplicate, conflicts, lacks dependencies, or installation fails.
+     * @throws std::runtime_error If the feature is duplicate, conflicts, lacks dependencies, or installation
+     * fails.
      */
     void install(const EngineFeature &feature);
+    void installFeatures(const std::vector<EngineFeature> &features);
+    void validateSyntax() const;
+    parser::SemanticValue parseValue(const std::string &source) const;
+    parser::SemanticValue parseValue(const std::string &source, std::string domain) const;
+    parser::SemanticValue parseTokensValue(std::vector<token::Token> tokens) const;
+    parser::SemanticValue parseTokensValue(std::vector<token::Token> tokens, std::string domain) const;
+    parser::SemanticValue parseSourceValue(const source::Source &source,
+                                           source::PreprocessOptions options = {}) const;
+    parser::SemanticValue parseSourceValue(const std::string &specifier,
+                                           source::PreprocessOptions options = {}) const;
+    template <class T> T parseAs(const std::string &text) const {
+        return parser::semanticAs<T>(parseValue(text));
+    }
+    template <class T> T parseAs(const std::string &text, std::string domain) const {
+        return parser::semanticAs<T>(parseValue(text, std::move(domain)));
+    }
+    template <class T> T parseTokensAs(std::vector<token::Token> tokens) const {
+        return parser::semanticAs<T>(parseTokensValue(std::move(tokens)));
+    }
+    template <class T> T parseSourceAs(const source::Source &s, source::PreprocessOptions o = {}) const {
+        return parser::semanticAs<T>(parseSourceValue(s, std::move(o)));
+    }
 
     /**
      * @brief Creates a copy of the current engine state.
@@ -918,7 +988,7 @@ public:
     /** @brief Returns the source preprocessor controller. */
     const source::PreprocessorController &preprocessor() const;
 
-private:
+  private:
     /**
      * @brief Stored metadata for an installed feature.
      *
@@ -929,6 +999,7 @@ private:
         std::string version{};
         std::vector<std::string> capabilities{};
         std::vector<std::string> conflicts{};
+        std::shared_ptr<const EngineFeature> definition;
     };
 
     /**
@@ -938,6 +1009,7 @@ private:
      * direction and missing required capabilities.
      */
     void validateFeatureInstall(const EngineFeature &feature) const;
+    void ensureSyntaxIdle() const;
 
     /**
      * @brief Stores metadata for a successfully installed feature.
@@ -953,6 +1025,7 @@ private:
      */
     void requireStartDomain(const std::string &owner) const;
 
+    PreprocessMode preprocessMode_;
     lexer::LexerRegistry lexer_;
     ast::NodeRegistry nodes_;
     parser::ParserRegistry parser_;

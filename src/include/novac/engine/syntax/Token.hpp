@@ -34,7 +34,8 @@ enum class Kind {
     String,
 
     /** End-of-input marker used to safely terminate token streams. */
-    End
+    End,
+    Custom
 };
 
 /**
@@ -48,7 +49,7 @@ struct Token {
     /** General category of the token. */
     Kind kind{Kind::End};
 
-    /** Original token text read from the source code. */
+    /** Semantic token spelling; legacy recognizers may decode or transform it. */
     std::string text{};
 
     /**
@@ -73,6 +74,8 @@ struct Token {
      * When non-empty, parsers may dispatch on this tag before the coarse Kind.
      */
     std::string tag{};
+    /** Exact source bytes, including any delimiters and suffixes. */
+    std::string rawText{};
 };
 
 } // namespace novac::token

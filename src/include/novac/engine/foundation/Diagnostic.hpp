@@ -52,6 +52,7 @@ struct SourceLocation {
 
     /** One-based source column. */
     int column{1};
+    bool operator==(const SourceLocation&) const = default;
 };
 
 /**
@@ -67,6 +68,7 @@ struct SourceSpan {
 
     /** First source position after the range. */
     SourceLocation end{};
+    bool operator==(const SourceSpan&) const = default;
 };
 
 

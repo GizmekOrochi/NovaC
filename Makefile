@@ -42,5 +42,3 @@ clean:
 re:
 	$(MAKE) clean
 	$(MAKE) all
-
--include $(OBJ:.o=.d) $(TEST_OBJ:.o=.d)

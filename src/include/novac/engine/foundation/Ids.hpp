@@ -5,6 +5,12 @@
 
 namespace novac::ids {
 
+struct TokenKind {
+    std::string value;
+    explicit TokenKind(std::string name) : value{std::move(name)} {}
+    bool operator==(const TokenKind&) const = default;
+};
+
 /**
  * @brief Strong wrapper for an AST node kind identifier.
  *

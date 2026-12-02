@@ -7,6 +7,13 @@
 #include "../syntax/Token.hpp"
 
 #include <functional>
+#include <memory>
+#include <utility>
+#include <any>
+#include <optional>
+#include <typeindex>
+#include <tuple>
+#include <unordered_set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -14,6 +21,7 @@
 namespace novac::parser {
 
 class ParserContext;
+struct Grammar;
 
 /**
  * @brief Operator associativity used by Pratt parsing rules.
@@ -45,7 +53,8 @@ using PrefixFn = std::function<ast::NodePtr(ParserContext &)>;
 /**
  * @brief Callback used to combine a left and right expression around an operator.
  */
-using InfixFn = std::function<ast::NodePtr(ParserContext &, ast::NodePtr, const token::Token &, ast::NodePtr)>;
+using InfixFn =
+    std::function<ast::NodePtr(ParserContext &, ast::NodePtr, const token::Token &, ast::NodePtr)>;
 
 /**
  * @brief Callback used to apply an operator appearing after an expression.
@@ -58,6 +67,24 @@ using PostfixFn = std::function<ast::NodePtr(ParserContext &, ast::NodePtr, cons
  * The precedence controls how strongly the operator binds while associativity
  * controls how operators at the same precedence are grouped.
  */
+using SemanticValue = std::any;
+using ParseResult = std::optional<SemanticValue>;
+struct Unit {};
+using ValueParseFn = std::function<ParseResult(ParserContext &)>;
+using ValuePrefixFn = ValueParseFn;
+using ValueInfixFn =
+    std::function<SemanticValue(ParserContext &, SemanticValue, const token::Token &, SemanticValue)>;
+using ValuePostfixFn = std::function<SemanticValue(ParserContext &, SemanticValue, const token::Token &)>;
+
+template <class T> T semanticAs(SemanticValue value) {
+    if (auto p = std::any_cast<T>(&value))
+        return std::move(*p);
+    throw diagnostics::DiagnosticException({diagnostics::DiagnosticSeverity::Error,
+                                            "Unexpected semantic result type",
+                                            {},
+                                            "parser.result-type"});
+}
+
 struct InfixRule {
     /** Binding strength of the operator. */
     int precedence{};
@@ -66,7 +93,7 @@ struct InfixRule {
     Associativity associativity{Associativity::Left};
 
     /** Function used to build the resulting AST node. */
-    InfixFn fn{};
+    ValueInfixFn fn{};
 };
 
 /**
@@ -77,7 +104,7 @@ struct PostfixRule {
     int precedence{};
 
     /** Function used to transform the expression on the left. */
-    PostfixFn fn{};
+    ValuePostfixFn fn{};
 };
 
 /**
@@ -88,14 +115,17 @@ struct PostfixRule {
  * rules.
  */
 struct ParseDomain {
+    std::type_index resultType{typeid(ast::NodePtr)};
+    bool generic{};
+    std::unordered_set<std::string> epsilon;
     /** Direct parsing rules selected from the current token. */
-    std::unordered_map<std::string, ParseFn> rules{};
+    std::unordered_map<std::string, ValueParseFn> rules{};
 
     /** Rules used to begin Pratt expressions. */
-    std::unordered_map<std::string, PrefixFn> prefixes{};
+    std::unordered_map<std::string, ValuePrefixFn> prefixes{};
 
     /** Transactional prefix candidates tried before the primary prefix rule. */
-    std::unordered_map<std::string, std::vector<PrefixFn>> prefixFallbacks{};
+    std::unordered_map<std::string, std::vector<ValuePrefixFn>> prefixFallbacks{};
 
     /** Infix operators available in this domain. */
     std::unordered_map<std::string, InfixRule> infixes{};
@@ -104,7 +134,7 @@ struct ParseDomain {
     std::unordered_map<std::string, PostfixRule> postfixes{};
 
     /** Rules tried in order when no direct rule matches. */
-    std::vector<ParseFn> fallbacks{};
+    std::vector<ValueParseFn> fallbacks{};
 };
 
 /**
@@ -117,14 +147,24 @@ struct ParseDomain {
  * prefixes when available, and finally fallback rules.
  */
 class ParserRegistry {
-public:
+  public:
     /**
      * @brief Creates a parser registry.
      *
      * @param duplicatePolicy Policy used when duplicate registrations occur.
      */
-    explicit ParserRegistry(
-        registry::DuplicatePolicy duplicatePolicy = registry::DuplicatePolicy::Error);
+    explicit ParserRegistry(registry::DuplicatePolicy duplicatePolicy = registry::DuplicatePolicy::Error);
+    ParserRegistry(const ParserRegistry &other);
+    ParserRegistry &operator=(ParserRegistry other);
+    bool isParsing() const noexcept {
+        return activeParses_ != 0;
+    }
+    const Grammar *installedGrammar() const noexcept {
+        return grammar_.get();
+    }
+    /** Whether a domain has a registered entry rule (not just a result type). */
+    bool hasEntry(const std::string &name) const;
+
 
     /**
      * @brief Registers a direct parse rule.
@@ -136,6 +176,27 @@ public:
      * @param fn Parsing function.
      * @return Registration result.
      */
+    template <class T> void declareDomain(std::string domain) {
+        declareDomain(std::move(domain), typeid(T));
+    }
+    void declareDomain(std::string domain, std::type_index type);
+    registry::RegisterStatus valueRule(std::string domain, ids::TokenKind key, ValueParseFn fn,
+                                       bool epsilon = false);
+    registry::RegisterStatus valuePrefix(std::string domain, ids::TokenKind key, ValuePrefixFn fn);
+    registry::RegisterStatus valuePrefixFallback(std::string domain, ids::TokenKind key, ValuePrefixFn fn);
+    registry::RegisterStatus valueFallback(std::string domain, ValueParseFn fn);
+    registry::RegisterStatus valueInfix(std::string domain, ids::TokenKind op, int precedence,
+                                        Associativity associativity, ValueInfixFn fn);
+    registry::RegisterStatus valuePostfix(std::string domain, ids::TokenKind op, int precedence,
+                                          ValuePostfixFn fn);
+    SemanticValue parseValue(ParserContext &, const std::string &, int minPrecedence = 0) const;
+    void setDepthLimit(std::size_t limit) {
+        ensureMutable();
+        if (!limit)
+            throw std::invalid_argument("zero depth limit");
+        depthLimit_ = limit;
+    }
+
     registry::RegisterStatus rule(std::string domain, std::string key, ParseFn fn);
 
     /**
@@ -144,20 +205,20 @@ public:
     registry::RegisterStatus rule(const ids::ParseDomain &domain, std::string key, ParseFn fn);
 
     /**
-    * @brief Registers a fallback parse rule.
-    *
-    * Fallbacks are tried in registration order when no direct or Pratt rule
-    * can parse the current token. Returning nullptr rejects the fallback and
-    * restores the parser position before the next fallback is attempted.
-    *
-    * Returning a node commits all tokens consumed by the fallback.
-    *
-    * @param domain Parse domain receiving the fallback.
-    * @param fn Fallback parsing function.
-    * @return Registration result.
-    */
+     * @brief Registers a fallback parse rule.
+     *
+     * Fallbacks are tried in registration order when no direct or Pratt rule
+     * can parse the current token. Returning nullptr rejects the fallback and
+     * restores the parser position before the next fallback is attempted.
+     *
+     * Returning a node commits all tokens consumed by the fallback.
+     *
+     * @param domain Parse domain receiving the fallback.
+     * @param fn Fallback parsing function.
+     * @return Registration result.
+     */
     registry::RegisterStatus fallback(std::string domain, ParseFn fn);
-    
+
     /**
      * @brief Registers a fallback using a typed domain identifier.
      */
@@ -206,17 +267,20 @@ public:
      * During Pratt parsing, the precedence decides whether the operator belongs
      * to the current expression or must be handled by an outer parse call.
      */
-    registry::RegisterStatus infix(std::string domain, std::string op, int precedence, Associativity associativity, InfixFn fn);
+    registry::RegisterStatus infix(std::string domain, std::string op, int precedence,
+                                   Associativity associativity, InfixFn fn);
 
     /**
      * @brief Registers a left-associative infix operator using a typed domain identifier.
      */
-    registry::RegisterStatus infix(const ids::ParseDomain &domain, std::string op, int precedence, InfixFn fn);
+    registry::RegisterStatus infix(const ids::ParseDomain &domain, std::string op, int precedence,
+                                   InfixFn fn);
 
     /**
      * @brief Registers an infix operator using a typed domain identifier.
      */
-    registry::RegisterStatus infix(const ids::ParseDomain &domain, std::string op, int precedence, Associativity associativity, InfixFn fn);
+    registry::RegisterStatus infix(const ids::ParseDomain &domain, std::string op, int precedence,
+                                   Associativity associativity, InfixFn fn);
 
     /**
      * @brief Registers a postfix operator rule.
@@ -229,7 +293,8 @@ public:
     /**
      * @brief Registers a postfix operator using a typed domain identifier.
      */
-    registry::RegisterStatus postfix(const ids::ParseDomain &domain, std::string op, int precedence, PostfixFn fn);
+    registry::RegisterStatus postfix(const ids::ParseDomain &domain, std::string op, int precedence,
+                                     PostfixFn fn);
 
     /**
      * @brief Parses according to a registered domain.
@@ -259,7 +324,20 @@ public:
      */
     ast::NodePtr parse(ParserContext &context, const ids::ParseDomain &domain, int minPrecedence = 0) const;
 
-private:
+  private:
+    friend struct Grammar;
+    enum class GeneratedPhase { Direct, Prefix, Infix, Postfix };
+    struct GeneratedRule {
+        std::string domain;
+        std::string key;
+        GeneratedPhase phase;
+    };
+    std::vector<GeneratedRule> generatedRules_;
+    std::shared_ptr<const Grammar> grammar_;
+    void clearGeneratedRules();
+    void ensureNotGenerated(const std::string &domain, const std::string &key, GeneratedPhase phase) const;
+    void rememberGeneratedRule(std::string domain, std::string key, GeneratedPhase phase);
+
     /**
      * @brief Converts a token to the generic key used by parser rules.
      *
@@ -283,8 +361,14 @@ private:
      * @param minPrecedence Minimum precedence accepted by this parse call.
      * @return Parsed expression node.
      */
-    ast::NodePtr parsePratt(ParserContext &context, const std::string &domain, const ParseDomain &rules, int minPrecedence) const;
+    ParseResult parsePratt(ParserContext &context, const std::string &domain, const ParseDomain &rules,
+                           int minPrecedence) const;
 
+    void ensureMutable() const;
+    mutable std::size_t activeParses_{};
+    ParseDomain &legacyDomain(const std::string &);
+    ParseDomain &genericDomain(const std::string &);
+    std::size_t depthLimit_{512};
     std::unordered_map<std::string, ParseDomain> domains_;
     registry::DuplicatePolicy duplicatePolicy_;
 };
@@ -299,7 +383,7 @@ private:
  * The context guarantees that the token stream always ends with an End token.
  */
 class ParserContext {
-public:
+  public:
     /**
      * @brief Creates a parsing context.
      *
@@ -336,6 +420,15 @@ public:
      * @return True when the current token is the End token.
      */
     bool end() const;
+    std::size_t position() const noexcept {
+        return pos_;
+    }
+    bool checkKind(const ids::TokenKind &) const;
+    const token::Token &consumeKind(const ids::TokenKind &);
+    SemanticValue parseValue(const std::string &domain, int minPrecedence = 0);
+    template <class T> T parseAs(const std::string &domain, int minPrecedence = 0) {
+        return semanticAs<T>(parseValue(domain, minPrecedence));
+    }
 
     /**
      * @brief Tests the current token text without consuming it.
@@ -400,11 +493,12 @@ public:
      */
     ast::NodePtr parse(const ids::ParseDomain &domain, int minPrecedence = 0);
 
-private:
+  private:
     friend class ParserRegistry;
 
     std::vector<token::Token> tokens_;
     std::size_t pos_;
+    std::vector<std::tuple<std::string, std::size_t, int>> active_;
     const ParserRegistry &registry_;
 };
 
@@ -415,7 +509,7 @@ private:
  * ParserRegistry and starts parsing from one selected domain.
  */
 class Parser {
-public:
+  public:
     /**
      * @brief Creates a parser.
      *
@@ -460,8 +554,13 @@ public:
      * @return Parsed AST node.
      */
     ast::NodePtr parsePartial(std::vector<token::Token> tokens) const;
+    SemanticValue parseValue(std::vector<token::Token> tokens) const;
+    SemanticValue parsePartialValue(std::vector<token::Token> tokens) const;
+    template <class T> T parseAs(std::vector<token::Token> tokens) const {
+        return semanticAs<T>(parseValue(std::move(tokens)));
+    }
 
-private:
+  private:
     const ParserRegistry &registry_;
     std::string startDomain_;
 };
