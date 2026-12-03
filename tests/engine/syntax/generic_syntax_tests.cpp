@@ -999,7 +999,7 @@ TEST(GenericStabilization, RecursiveFreshParserSessionIsBounded) {
     auto lexer = calculatorLexer();
     const auto tokens = Lexer{lexer}.tokenize("1");
     parser.valueRule("recursive", TokenKind{"N"},
-                     [&](auto &) -> ParseResult { return Parser{parser, "recursive"}.parseValue(tokens); });
+        [&](auto &) -> ParseResult { return Parser{parser, "recursive"}.parseValue(tokens); });
     CHECK(diagnosticCode([&] { Parser{parser, "recursive"}.parseValue(tokens); }) == "parser.depth-limit");
 }
 
@@ -1117,7 +1117,7 @@ TEST(GenericFinalization, StructuredDirectInstallationIsTransactional) {
     addition.install(engine);
     CHECK(engine.hasFeature("numbers"));
     CHECK(engine.hasFeature("addition"));
-    CHECK(engine.parseAs<int>("20+22") == 42);
+    CHECK(engine.parseAs<instring_viewt>("20+22") == 42);
     addition.install(engine);
     EngineFeature invalid{"invalid"};
     invalid.lexicalContributions().regex("bad", TokenKind{"BAD"}, "a*");
@@ -1204,11 +1204,11 @@ TEST(GenericFinalization, LongGrammarAndNonconsumingCycle) {
         grammar.domain<int>(name);
         if (i + 1 == count) {
             grammar.productions.push_back({name, name, {GrammarSymbol::terminal("N")},
-                                           [](const Captures &) { return 42; }});
+                [](const Captures &) { return 42; }});
         } else {
             grammar.productions.push_back({name, name,
-                                           {GrammarSymbol::nonterminal("d" + std::to_string(i + 1), "value")},
-                                           [](const Captures &c) { return c.at("value"); }});
+                {GrammarSymbol::nonterminal("d" + std::to_string(i + 1), "value")},
+                [](const Captures &c) { return c.at("value"); }});
         }
     }
     ParserRegistry parser;

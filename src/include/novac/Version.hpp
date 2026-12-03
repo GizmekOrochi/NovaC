@@ -5,7 +5,7 @@
 #define NOVAC_VERSION_MAJOR 1
 #define NOVAC_VERSION_MINOR 5
 #define NOVAC_VERSION_PATCH 2
-#define NOVAC_VERSION_STRING "1.4.2"
+#define NOVAC_VERSION_STRING "1.5.2"
 
 namespace novac {
 
